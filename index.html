@@ -49,7 +49,7 @@
       font-family: 'Montserrat', sans-serif; font-weight: 900;
       font-size: 1.3rem; letter-spacing: 1px; color: #fff; line-height: 1.1; font-style: italic;
     }
-    .brand span { font-size: 0.68rem; color: var(--accent); text-transform: uppercase; letter-spacing: 1.6px; font-weight: 700; }
+    .brand span { font-size: 0.68rem; color: var(--accent); text-transform: uppercase; letter-spacing: 1.4px; font-weight: 700; }
     .header-actions { display: flex; align-items: center; gap: 8px; }
     .icon-link {
       text-decoration: none; color: var(--text); font-size: 0.78rem; font-weight: 600;
@@ -296,10 +296,10 @@
   <div class="header-inner">
     <div class="brand">
       <h1>LISS SPORT</h1>
-      <span>Activewear &amp; Gym</span>
+      <span>Moda Deportiva &amp; Fitness</span>
     </div>
     <div class="header-actions">
-      <a class="icon-link" href="https://instagram.com/sport.liss" target="_blank" rel="noopener">📸 @sport.liss</a>
+      <a class="icon-link" href="https://linktr.ee/Liss.Sport" target="_blank" rel="noopener">🔗 Redes</a>
       <button class="cart-trigger" id="open-cart-btn">
         🛍️ Carrito <span class="cart-badge" id="cart-count">0</span>
       </button>
@@ -416,4 +416,591 @@
   let tallaActiva = "Todas";
   let carrito = {};           // { sku: cantidad }
 
-  l
+  let grupoModal = null;
+  let varianteActiva = null;
+  let fotoModalIdx = 0;
+
+  let metodoPago = "Efectivo $";
+  let metodoEntrega = "Retiro personal (Los Cortijos / Caracas)";
+  let nombreCliente = "";
+  let zonaEntrega = "";
+
+  function parseCSV(text) {
+    const rows = [];
+    let row = [], cell = "", inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], next = text[i + 1];
+      if (c === '"' && inQuotes && next === '"') { cell += '"'; i++; }
+      else if (c === '"') { inQuotes = !inQuotes; }
+      else if (c === "," && !inQuotes) { row.push(cell.trim()); cell = ""; }
+      else if ((c === "\n" || c === "\r") && !inQuotes) {
+        if (cell !== "" || row.length > 0) { row.push(cell.trim()); rows.push(row); row = []; cell = ""; }
+      } else { cell += c; }
+    }
+    if (cell !== "" || row.length > 0) { row.push(cell.trim()); rows.push(row); }
+    return rows;
+  }
+
+  function parseNumero(str) {
+    if (!str) return 0;
+    let s = String(str);
+    if (s.includes("=")) s = s.split("=").pop();
+    s = s.replace(/[^\d.,]/g, "");
+    if (!s) return 0;
+    const lastComma = s.lastIndexOf(",");
+    const lastDot = s.lastIndexOf(".");
+    if (lastComma > lastDot) s = s.replace(/\./g, "").replace(",", ".");
+    else s = s.replace(/,/g, "");
+    return parseFloat(s) || 0;
+  }
+
+  function fmtUsd(n) {
+    return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtBs(n) {
+    return "Bs. " + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function esc(str) {
+    return String(str || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  }
+
+  function detectarCategoria(nombre) {
+    const t = nombre.toLowerCase();
+    if (t.includes("conjunto")) return "Conjuntos";
+    if (t.includes("short") || t.includes("pantalon") || t.includes("pantalón") || t.includes("legging") || t.includes("malla")) return "Shorts y Pantalones";
+    if (t.includes("sujetador") || t.includes("chaqueta") || t.includes("sudadera") || t.includes("camiseta") || t.includes("top") || t.includes("faja")) return "Tops y Chaquetas";
+    return "Accesorios";
+  }
+
+  function agruparProductos(variantes) {
+    const mapa = new Map();
+    variantes.forEach(v => {
+      const clave = v.modelo.toLowerCase();
+      if (!mapa.has(clave)) {
+        mapa.set(clave, {
+          id: clave,
+          modelo: v.modelo,
+          categoria: detectarCategoria(v.modelo),
+          variantes: [],
+          colores: [],
+          tallas: []
+        });
+      }
+      const g = mapa.get(clave);
+      g.variantes.push(v);
+      if (!g.colores.includes(v.color)) g.colores.push(v.color);
+      if (!g.tallas.includes(v.talla)) g.tallas.push(v.talla);
+    });
+    return Array.from(mapa.values());
+  }
+
+  function renderFiltros() {
+    const cats = ["Todos", "Conjuntos", "Shorts y Pantalones", "Tops y Chaquetas", "Accesorios"]
+      .filter(c => c === "Todos" || grupos.some(g => g.categoria === c));
+    const catCont = document.getElementById("cat-filters");
+    catCont.innerHTML = "";
+    cats.forEach(c => {
+      const btn = document.createElement("button");
+      btn.className = "filter-btn" + (c === categoriaActiva ? " active" : "");
+      btn.textContent = c;
+      btn.onclick = () => { categoriaActiva = c; renderFiltros(); renderCatalogo(); };
+      catCont.appendChild(btn);
+    });
+
+    const todasTallas = new Set();
+    grupos.forEach(g => g.tallas.forEach(t => todasTallas.add(t)));
+    const ordenTallas = ["XS", "S", "M", "L", "XL", "Única"];
+    const tallasOrdenadas = ["Todas", ...Array.from(todasTallas).sort((a, b) => {
+      const ia = ordenTallas.indexOf(a), ib = ordenTallas.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    })];
+
+    const sizeCont = document.getElementById("size-filters");
+    sizeCont.innerHTML = "";
+    tallasOrdenadas.forEach(t => {
+      const btn = document.createElement("button");
+      btn.className = "filter-btn" + (t === tallaActiva ? " active" : "");
+      btn.textContent = t === "Todas" ? "Todas las tallas" : (t === "Única" ? "Talla Única" : `Talla ${t}`);
+      btn.onclick = () => { tallaActiva = t; renderFiltros(); renderCatalogo(); };
+      sizeCont.appendChild(btn);
+    });
+  }
+
+  function renderCatalogo() {
+    const q = document.getElementById("search").value.toLowerCase().trim();
+    const cont = document.getElementById("catalog");
+    const status = document.getElementById("status");
+    cont.innerHTML = "";
+
+    const filtrados = grupos.filter(g => {
+      const matchCat = categoriaActiva === "Todos" || g.categoria === categoriaActiva;
+      const matchTalla = tallaActiva === "Todas" || g.tallas.includes(tallaActiva);
+      const matchTexto = !q ||
+        g.modelo.toLowerCase().includes(q) ||
+        g.variantes.some(v => v.color.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q));
+      return matchCat && matchTalla && matchTexto;
+    });
+
+    document.getElementById("count-label").textContent = `${filtrados.length} ${filtrados.length === 1 ? "producto" : "productos"}`;
+
+    if (filtrados.length === 0) {
+      status.style.display = "block";
+      status.textContent = grupos.length === 0
+        ? "Aún no hay productos deportivos con fotos cargadas. Sube tus fotos a GitHub y aparecerán aquí automáticamente."
+        : "No hay productos disponibles con ese filtro.";
+      return;
+    }
+    status.style.display = "none";
+
+    filtrados.forEach(g => {
+      const vBase = (tallaActiva !== "Todas" ? g.variantes.find(v => v.talla === tallaActiva) : null) || g.variantes[0];
+      const stockTotal = g.variantes.reduce((acc, v) => acc + v.stock, 0);
+      const minUsd = Math.min(...g.variantes.map(v => v.usdNum));
+      const maxUsd = Math.max(...g.variantes.map(v => v.usdNum));
+      const precioLabel = minUsd === maxUsd ? fmtUsd(minUsd) : `Desde ${fmtUsd(minUsd)}`;
+
+      const enCarritoGrupo = g.variantes.reduce((acc, v) => acc + (carrito[v.sku] || 0), 0);
+      const tieneOpciones = g.variantes.length > 1;
+
+      const stockTag = stockTotal <= 1
+        ? `<span class="stock-tag">¡Última pieza!</span>`
+        : `<span class="stock-tag ok">Disponible</span>`;
+
+      const varBadge = g.colores.length > 1
+        ? `<span class="var-badge">🎨 ${g.colores.length} colores</span>`
+        : (vBase.fotos.length > 1 ? `<span class="var-badge">📷 ${vBase.fotos.length} fotos</span>` : "");
+
+      const tallasText = g.tallas.length === 1
+        ? (g.tallas[0] === "Única" ? "Única" : `Talla ${g.tallas[0]}`)
+        : g.tallas.join(" / ");
+
+      const bsHtml = vBase.bsNum > 0
+        ? `<div class="price-bs-line">Bs: <b>${fmtBs(vBase.bsNum)}</b> (${fmtUsd(vBase.bcvNum)} BCV)</div>`
+        : "";
+
+      const card = document.createElement("article");
+      card.className = "card";
+      card.innerHTML = `
+        <div class="img-box" data-open="${esc(g.id)}">
+          ${stockTag}
+          <img src="${esc(vBase.fotos[0])}" alt="${esc(g.modelo)}" loading="lazy" />
+          ${varBadge}
+        </div>
+        <div class="info">
+          <div class="meta">
+            <span>${esc(g.categoria)}</span>
+            <span class="size-pill">${esc(tallasText)}</span>
+          </div>
+          <div class="title" data-open="${esc(g.id)}">${esc(g.modelo)}</div>
+          <div class="price-block">
+            <div class="price-usd">
+              <strong>${precioLabel}</strong>
+              <span>Divisas</span>
+            </div>
+            ${bsHtml}
+          </div>
+          <div class="card-actions">
+            ${tieneOpciones
+              ? `<button class="btn-add ${enCarritoGrupo > 0 ? "added" : ""}" data-open="${esc(g.id)}">${enCarritoGrupo > 0 ? `✓ En carrito (${enCarritoGrupo})` : "Elegir color / talla"}</button>`
+              : `<button class="btn-add ${enCarritoGrupo > 0 ? "added" : ""}" data-quick-add="${esc(vBase.sku)}">${enCarritoGrupo > 0 ? `✓ En carrito (${enCarritoGrupo})` : "+ Agregar"}</button>`
+            }
+            <button class="btn-view" data-open="${esc(g.id)}" title="Ver detalles">👁️</button>
+          </div>
+        </div>
+      `;
+      cont.appendChild(card);
+    });
+
+    cont.querySelectorAll("[data-open]").forEach(el => {
+      el.addEventListener("click", () => abrirModal(el.dataset.open));
+    });
+    cont.querySelectorAll("[data-quick-add]").forEach(el => {
+      el.addEventListener("click", () => agregarAlCarrito(el.dataset.quickAdd));
+    });
+  }
+
+  // Modal con selector dinámico de Color y Talla
+  function abrirModal(grupoId) {
+    const g = grupos.find(x => x.id === grupoId);
+    if (!g) return;
+    grupoModal = g;
+    varianteActiva = (tallaActiva !== "Todas" ? g.variantes.find(v => v.talla === tallaActiva) : null) || g.variantes[0];
+    fotoModalIdx = 0;
+    renderModal();
+    document.getElementById("modal-overlay").classList.add("open");
+  }
+
+  function renderModal() {
+    if (!grupoModal || !varianteActiva) return;
+    const v = varianteActiva;
+
+    document.getElementById("modal-sku").textContent = v.sku;
+    document.getElementById("modal-stock-label").textContent = v.stock <= 1 ? "¡Última pieza!" : `Disponibles: ${v.stock}`;
+    document.getElementById("modal-title").textContent = grupoModal.modelo;
+    document.getElementById("modal-usd").textContent = fmtUsd(v.usdNum);
+
+    const bsBox = document.getElementById("modal-bs-box");
+    if (v.bsNum > 0) {
+      bsBox.style.display = "flex";
+      document.getElementById("modal-bcv-label").textContent = `Pago en Bs (${fmtUsd(v.bcvNum)} BCV)`;
+      document.getElementById("modal-bs").textContent = fmtBs(v.bsNum);
+    } else {
+      bsBox.style.display = "none";
+    }
+
+    // Selector de Colores
+    const colorWrap = document.getElementById("color-selector-wrap");
+    const colorChips = document.getElementById("color-chips");
+    if (grupoModal.colores.length > 1 || v.color !== "Estándar") {
+      colorWrap.style.display = "flex";
+      document.getElementById("selected-color-name").textContent = v.color;
+      colorChips.innerHTML = grupoModal.colores.map(c => `
+        <button class="chip-btn ${c === v.color ? "active" : ""}" data-sel-color="${esc(c)}">${esc(c)}</button>
+      `).join("");
+      colorChips.querySelectorAll("[data-sel-color]").forEach(btn => {
+        btn.onclick = () => {
+          const nuevoColor = btn.dataset.selColor;
+          varianteActiva =
+            grupoModal.variantes.find(x => x.color === nuevoColor && x.talla === v.talla) ||
+            grupoModal.variantes.find(x => x.color === nuevoColor);
+          fotoModalIdx = 0;
+          renderModal();
+        };
+      });
+    } else {
+      colorWrap.style.display = "none";
+    }
+
+    // Selector de Tallas
+    const sizeWrap = document.getElementById("size-selector-wrap");
+    const sizeChips = document.getElementById("size-chips");
+    if (grupoModal.tallas.length > 1 || v.talla !== "Única") {
+      sizeWrap.style.display = "flex";
+      sizeChips.innerHTML = grupoModal.tallas.map(t => {
+        const existeEnColor = grupoModal.variantes.some(x => x.color === v.color && x.talla === t);
+        return `<button class="chip-btn ${t === v.talla ? "active" : ""}" data-sel-talla="${esc(t)}" ${!existeEnColor ? "disabled" : ""}>${esc(t)}</button>`;
+      }).join("");
+      sizeChips.querySelectorAll("[data-sel-talla]").forEach(btn => {
+        btn.onclick = () => {
+          const nuevaTalla = btn.dataset.selTalla;
+          const match = grupoModal.variantes.find(x => x.color === v.color && x.talla === nuevaTalla);
+          if (match) {
+            varianteActiva = match;
+            fotoModalIdx = 0;
+            renderModal();
+          }
+        };
+      });
+    } else {
+      sizeWrap.style.display = "none";
+    }
+
+    // Botón directo WhatsApp
+    const detalleColor = v.color !== "Estándar" ? ` | Color: ${v.color}` : "";
+    const msgDirecto = `¡Hola Liss Sport! Quiero pedir este producto:\n• ${v.modelo}${detalleColor}\n• Código: ${v.sku}\n• Talla: ${v.talla}\n• Oferta Divisas: ${fmtUsd(v.usdNum)}${v.bsNum > 0 ? `\n• Pago en Bs: ${fmtBs(v.bsNum)} (${fmtUsd(v.bcvNum)} BCV)` : ""}`;
+    document.getElementById("modal-direct-wa").href = `https://wa.me/${WHATSAPP_NUM}?text=${encodeURIComponent(msgDirecto)}`;
+
+    // Galería
+    const prevBtn = document.getElementById("gal-prev");
+    const nextBtn = document.getElementById("gal-next");
+    prevBtn.style.display = v.fotos.length > 1 ? "block" : "none";
+    nextBtn.style.display = v.fotos.length > 1 ? "block" : "none";
+    actualizarFotoModal();
+
+    // Botón Agregar
+    const cant = carrito[v.sku] || 0;
+    const addBtn = document.getElementById("modal-add-btn");
+    if (cant >= v.stock) addBtn.textContent = `✓ Máximo disponible (${cant}) en tu carrito`;
+    else if (cant > 0) addBtn.textContent = `+ Agregar otra unidad (llevas ${cant})`;
+    else addBtn.textContent = "🛍️ Agregar al carrito";
+  }
+
+  function actualizarFotoModal() {
+    if (!varianteActiva) return;
+    document.getElementById("modal-img").src = varianteActiva.fotos[fotoModalIdx];
+    const thumbs = document.getElementById("modal-thumbs");
+    thumbs.innerHTML = varianteActiva.fotos.length > 1
+      ? varianteActiva.fotos.map((f, i) => `<img src="${esc(f)}" class="${i === fotoModalIdx ? "active" : ""}" data-idx="${i}" />`).join("")
+      : "";
+    thumbs.querySelectorAll("img").forEach(img => {
+      img.addEventListener("click", () => {
+        fotoModalIdx = parseInt(img.dataset.idx, 10);
+        actualizarFotoModal();
+      });
+    });
+  }
+
+  let touchStartX = 0;
+  const galEl = document.getElementById("modal-gallery");
+  galEl.addEventListener("touchstart", e => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+  galEl.addEventListener("touchend", e => {
+    if (!varianteActiva || varianteActiva.fotos.length <= 1) return;
+    const diff = e.changedTouches[0].screenX - touchStartX;
+    if (Math.abs(diff) > 40) {
+      fotoModalIdx = (fotoModalIdx + (diff < 0 ? 1 : -1) + varianteActiva.fotos.length) % varianteActiva.fotos.length;
+      actualizarFotoModal();
+    }
+  }, { passive: true });
+
+  document.getElementById("gal-prev").onclick = () => {
+    if (!varianteActiva) return;
+    fotoModalIdx = (fotoModalIdx - 1 + varianteActiva.fotos.length) % varianteActiva.fotos.length;
+    actualizarFotoModal();
+  };
+  document.getElementById("gal-next").onclick = () => {
+    if (!varianteActiva) return;
+    fotoModalIdx = (fotoModalIdx + 1) % varianteActiva.fotos.length;
+    actualizarFotoModal();
+  };
+  document.getElementById("modal-close").onclick = () => document.getElementById("modal-overlay").classList.remove("open");
+  document.getElementById("modal-overlay").addEventListener("click", e => {
+    if (e.target.id === "modal-overlay") document.getElementById("modal-overlay").classList.remove("open");
+  });
+  document.getElementById("modal-add-btn").onclick = () => {
+    if (!varianteActiva) return;
+    agregarAlCarrito(varianteActiva.sku);
+    renderModal();
+  };
+
+  // Carrito
+  function agregarAlCarrito(sku) {
+    const v = variantesPorSku[sku];
+    if (!v) return;
+    const actual = carrito[sku] || 0;
+    if (actual < v.stock) carrito[sku] = actual + 1;
+    else { abrirCarrito(); return; }
+    actualizarUI();
+  }
+
+  function cambiarCantidad(sku, delta) {
+    const v = variantesPorSku[sku];
+    if (!v) return;
+    const nueva = (carrito[sku] || 0) + delta;
+    if (nueva <= 0) delete carrito[sku];
+    else if (nueva <= v.stock) carrito[sku] = nueva;
+    actualizarUI();
+    renderCarrito();
+  }
+
+  function calcularTotales() {
+    let items = 0, usd = 0, bcv = 0, bs = 0;
+    Object.keys(carrito).forEach(sku => {
+      const v = variantesPorSku[sku];
+      if (!v) return;
+      const qty = carrito[sku];
+      items += qty;
+      usd += v.usdNum * qty;
+      bcv += v.bcvNum * qty;
+      bs += v.bsNum * qty;
+    });
+    return { items, usd, bcv, bs };
+  }
+
+  function actualizarUI() {
+    const t = calcularTotales();
+    document.getElementById("cart-count").textContent = t.items;
+    const floatBar = document.getElementById("float-cart-btn");
+    floatBar.classList.toggle("visible", t.items > 0);
+    document.getElementById("float-cart-text").textContent = `🛍️ Ver mi pedido (${t.items})`;
+    document.getElementById("float-cart-total").textContent = fmtUsd(t.usd);
+    renderCatalogo();
+  }
+
+  function abrirCarrito() {
+    renderCarrito();
+    document.getElementById("cart-overlay").classList.add("open");
+  }
+
+  function renderCarrito() {
+    const body = document.getElementById("cart-body");
+    const t = calcularTotales();
+
+    document.getElementById("cart-total-usd").textContent = fmtUsd(t.usd);
+    const bsRow = document.getElementById("cart-total-bs-row");
+    if (t.bs > 0) {
+      bsRow.style.display = "flex";
+      document.getElementById("cart-total-bcv-label").textContent = `Total Pago en Bs (${fmtUsd(t.bcv)} BCV):`;
+      document.getElementById("cart-total-bs").textContent = fmtBs(t.bs);
+    } else {
+      bsRow.style.display = "none";
+    }
+    document.getElementById("checkout-btn").disabled = t.items === 0;
+
+    if (t.items === 0) {
+      body.innerHTML = `<div class="status">Tu carrito está vacío.<br/>Agrega tus productos deportivos favoritos para armar tu pedido.</div>`;
+      return;
+    }
+
+    const itemsHtml = Object.keys(carrito).map(sku => {
+      const v = variantesPorSku[sku];
+      if (!v) return "";
+      const qty = carrito[sku];
+      const colorTxt = v.color !== "Estándar" ? ` • ${v.color}` : "";
+      return `
+        <div class="cart-item">
+          <img src="${esc(v.fotos[0])}" alt="${esc(v.modelo)}" />
+          <div class="cart-item-info">
+            <div class="cart-item-title">${esc(v.modelo)}</div>
+            <div class="cart-item-meta">${esc(v.sku)}${esc(colorTxt)} • Talla ${esc(v.talla)} • ${fmtUsd(v.usdNum)}</div>
+            <div class="qty-row">
+              <div class="qty-ctrl">
+                <button data-qty="${esc(sku)}" data-delta="-1">−</button>
+                <span>${qty}</span>
+                <button data-qty="${esc(sku)}" data-delta="1" ${qty >= v.stock ? "disabled" : ""}>+</button>
+              </div>
+              <button class="remove-btn" data-qty="${esc(sku)}" data-delta="-999">Quitar</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const pagos = ["Efectivo $", "Binance USDT", "Pago Móvil (Bs)"];
+    const entregas = [
+      "Retiro personal (Los Cortijos / Caracas)",
+      "Delivery en Caracas (Yummy / Yango / Mensajero - a cotizar)",
+      "Envío nacional (MRW / Zoom - cobro en destino)"
+    ];
+
+    const datoPagoActual = DATOS_PAGO[metodoPago] || "";
+    const montoMostrar = metodoPago === "Pago Móvil (Bs)" && t.bs > 0
+      ? `Monto a transferir: <strong>${fmtBs(t.bs)}</strong>`
+      : `Monto a pagar: <strong>${fmtUsd(t.usd)}</strong>`;
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:8px;">${itemsHtml}</div>
+
+      <div>
+        <div class="section-label">1. Método de pago</div>
+        <div class="option-group">
+          ${pagos.map(m => `
+            <label class="opt-card">
+              <input type="radio" name="pago" value="${esc(m)}" ${metodoPago === m ? "checked" : ""} />
+              <span>${esc(m)}</span>
+            </label>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="pay-info-box">
+        <div>${montoMostrar}</div>
+        <div>${esc(datoPagoActual)}</div>
+        ${metodoPago !== "Efectivo $" ? `<button class="copy-btn" id="copy-pay-btn">📋 Copiar datos de pago</button>` : ""}
+      </div>
+
+      <div>
+        <div class="section-label">2. Entrega / Envío</div>
+        <div class="option-group">
+          ${entregas.map(e => `
+            <label class="opt-card">
+              <input type="radio" name="entrega" value="${esc(e)}" ${metodoEntrega === e ? "checked" : ""} />
+              <span>${esc(e)}</span>
+            </label>
+          `).join("")}
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div class="section-label">3. Tus datos (opcional)</div>
+        <input class="field-input" id="cli-nombre" placeholder="Tu nombre" value="${esc(nombreCliente)}" />
+        <input class="field-input" id="cli-zona" placeholder="Zona / Dirección o agencia MRW/Zoom" value="${esc(zonaEntrega)}" />
+      </div>
+    `;
+
+    body.querySelectorAll("[data-qty]").forEach(btn => {
+      btn.addEventListener("click", () => cambiarCantidad(btn.dataset.qty, parseInt(btn.dataset.delta, 10)));
+    });
+    body.querySelectorAll('input[name="pago"]').forEach(r => {
+      r.addEventListener("change", () => { metodoPago = r.value; renderCarrito(); });
+    });
+    body.querySelectorAll('input[name="entrega"]').forEach(r => {
+      r.addEventListener("change", () => { metodoEntrega = r.value; });
+    });
+    body.querySelector("#cli-nombre").addEventListener("input", e => { nombreCliente = e.target.value; });
+    body.querySelector("#cli-zona").addEventListener("input", e => { zonaEntrega = e.target.value; });
+
+    const copyBtn = body.querySelector("#copy-pay-btn");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(datoPagoActual).then(() => {
+          copyBtn.textContent = "✓ ¡Datos copiados!";
+          setTimeout(() => { copyBtn.textContent = "📋 Copiar datos de pago"; }, 2000);
+        });
+      });
+    }
+  }
+
+  document.getElementById("checkout-btn").onclick = () => {
+    const t = calcularTotales();
+    if (t.items === 0) return;
+
+    const numPedido = "LISS-" + Math.floor(1000 + Math.random() * 9000);
+    const lineas = Object.keys(carrito).map(sku => {
+      const v = variantesPorSku[sku];
+      const qty = carrito[sku];
+      const colorTxt = v.color !== "Estándar" ? ` | ${v.color}` : "";
+      return `• ${qty}x ${v.modelo} (${v.sku}${colorTxt} | Talla ${v.talla}) - ${fmtUsd(v.usdNum * qty)}`;
+    }).join("\n");
+
+    let msg = `¡Hola Liss Sport! Quiero confirmar mi pedido *#${numPedido}*:\n\n${lineas}\n\n`;
+    msg += `💵 *Total Oferta Divisas:* ${fmtUsd(t.usd)}\n`;
+    if (t.bs > 0) msg += `🇻🇪 *Total Pago en Bs:* ${fmtBs(t.bs)} (${fmtUsd(t.bcv)} BCV)\n`;
+    msg += `\n💳 *Método de pago:* ${metodoPago}`;
+    msg += `\n📦 *Entrega:* ${metodoEntrega}`;
+    if (nombreCliente.trim()) msg += `\n👤 *Nombre:* ${nombreCliente.trim()}`;
+    if (zonaEntrega.trim()) msg += `\n📍 *Zona / Agencia:* ${zonaEntrega.trim()}`;
+    if (metodoEntrega.includes("Delivery")) msg += `\n\nPor favor indícame el costo del delivery a mi zona.`;
+
+    window.open(`https://wa.me/${WHATSAPP_NUM}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+  };
+
+  document.getElementById("open-cart-btn").onclick = abrirCarrito;
+  document.getElementById("float-cart-btn").onclick = abrirCarrito;
+  document.getElementById("close-cart-btn").onclick = () => document.getElementById("cart-overlay").classList.remove("open");
+  document.getElementById("cart-overlay").addEventListener("click", e => {
+    if (e.target.id === "cart-overlay") document.getElementById("cart-overlay").classList.remove("open");
+  });
+  document.getElementById("search").addEventListener("input", renderCatalogo);
+
+  // Cargar catálogo en vivo desde Google Sheets
+  fetch(`${CSV_URL}&_t=${Date.now()}`)
+    .then(r => r.text())
+    .then(txt => {
+      const rows = parseCSV(txt).slice(1);
+      const variantes = rows
+        .map(r => {
+          const nombreFull = (r[1] || "").trim();
+          const partes = nombreFull.split("/");
+          const modelo = (partes[0] || "").trim();
+          const color = partes.length > 1 ? partes.slice(1).join(" / ").trim() : "Estándar";
+          const tallaRaw = (r[2] || "").trim();
+          const talla = (!tallaRaw || tallaRaw.toUpperCase() === "N/A") ? "Única" : tallaRaw;
+          return {
+            sku: (r[0] || "").trim(),
+            modelo,
+            color,
+            talla,
+            stock: parseInt(r[3], 10) || 0,
+            usdNum: parseNumero(r[4]),
+            bcvNum: parseNumero(r[5]),
+            bsNum: parseNumero(r[6]),
+            fotos: [r[7], r[8], r[9]].filter(u => u && u.startsWith("http"))
+          };
+        })
+        .filter(v => v.sku && v.modelo && v.fotos.length > 0 && v.stock > 0);
+
+      variantesPorSku = {};
+      variantes.forEach(v => { variantesPorSku[v.sku] = v; });
+      grupos = agruparProductos(variantes);
+
+      renderFiltros();
+      actualizarUI();
+    })
+    .catch(() => {
+      document.getElementById("status").textContent = "Error al cargar el catálogo. Intenta recargar la página.";
+    });
+</script>
+</body>
+</html>
