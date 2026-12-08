@@ -428,7 +428,7 @@
   // ====== CONFIGURACIÓN LISS SPORT ======
   const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSc8AV1AFtPves1YSXFgggMY0itdIkEA9JVK421pszSzkZmjBGjLXmGzbCf9NKZq66lGPC5xsPGeS3G/pub?gid=1104559686&single=true&output=csv";
   const WHATSAPP_NUM = "584122283498";
-  const QR_PAGOMOVIL_IMG = "qr_pagomovil_wilma.jpg";
+  const QR_PAGOMOVIL_IMG = "qr_pagomovil_wilma.jpeg";
 
   const DATOS_PAGO = {
     "Pago Móvil (Bs)": "Banesco (0134) • 0412-3660948 • V-19226132",
@@ -916,7 +916,7 @@
         ${metodoPago !== "Efectivo $" ? `
           <div class="pay-actions">
             <button type="button" class="copy-btn" id="copy-pay-btn">📋 Copiar datos de pago</button>
-            ${metodoPago === "Pago Móvil (Bs)" ? `<a class="copy-btn" href="${esc(QR_PAGOMOVIL_IMG)}" download="QR-PagoMovil-LissSport.jpg">⬇️ Descargar QR</a>` : ""}
+            ${metodoPago === "Pago Móvil (Bs)" ? `<a class="copy-btn" href="${esc(QR_PAGOMOVIL_IMG)}" download="QR-PagoMovil-LissSport.jpeg">⬇️ Descargar QR</a>` : ""}
           </div>
         ` : ""}
       </div>
